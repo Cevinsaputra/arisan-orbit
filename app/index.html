@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arisan Orbit — rotating savings on Stellar</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem;background:#0b1020;color:#e8ecf8}
+  .card{background:#151c33;border:1px solid #26315c;border-radius:14px;padding:1.2rem;margin:1rem 0}
+  h1{font-size:1.6rem} .muted{color:#9aa7cc} code{word-break:break-all}
+  .orbit{display:flex;gap:.5rem;flex-wrap:wrap;margin:.8rem 0}
+  .member{border:1px solid #33427a;border-radius:999px;padding:.35rem .8rem;font-size:.85rem}
+  .member.recipient{background:#f5c542;color:#111;border-color:#f5c542;font-weight:700}
+  .member.paid{border-color:#3ecf8e;color:#3ecf8e}
+  button{background:#6c5ce7;color:#fff;border:0;border-radius:10px;padding:.6rem 1.1rem;cursor:pointer}
+  input{width:100%;padding:.55rem;border-radius:8px;border:1px solid #33427a;background:#0e1430;color:#fff;margin:.3rem 0}
+</style>
+</head>
+<body>
+<h1>🪐 Arisan Orbit</h1>
+<p class="muted">A rotating savings circle (<em>arisan</em>) on Stellar. Members contribute
+the same amount each round; the whole pot goes to one member in rotation.
+The Soroban contract holds the pot — no treasurer to trust.</p>
+
+<div class="card">
+  <label>Contract ID (testnet)</label>
+  <input id="cid" value="CBXI5QIBBFPUOHYMODAOFPVUGHLJQCIHJ5V35UL2OYULLDSHPBAMIY67">
+  <button id="load">Load circle</button>
+  <div id="state" class="muted">Paste a deployed Arisan Orbit contract ID to inspect it live from Soroban testnet RPC.</div>
+  <div class="orbit" id="orbit"></div>
+</div>
+
+<div class="card">
+  <h3>How a round works</h3>
+  <ol>
+    <li>Admin creates the circle: members (payout order), contribution, round length.</li>
+    <li>Every member calls <code>contribute()</code> — funds move into the contract.</li>
+    <li>The last contribution releases the pot to this round's recipient automatically.</li>
+    <li>If someone defaults past the deadline, anyone calls <code>settle_expired()</code>:
+        the recipient gets the partial pot and the rotation moves on.</li>
+  </ol>
+</div>
+
+<script type="module">
+import * as StellarSdk from "https://esm.sh/@stellar/stellar-sdk@13";
+const rpc = new StellarSdk.rpc.Server("https://soroban-testnet.stellar.org");
+const $ = id => document.getElementById(id);
+$("load").onclick = async () => {
+  const cid = $("cid").value.trim();
+  $("state").textContent = "Reading contract…";
+  try {
+    const contract = new StellarSdk.Contract(cid);
+    const account = await rpc.getAccount(
+      "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF").catch(() => null);
+    const src = account || new StellarSdk.Account(
+      "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", "0");
+    const tx = new StellarSdk.TransactionBuilder(src, {
+      fee: "100", networkPassphrase: StellarSdk.Networks.TESTNET })
+      .addOperation(contract.call("get_state")).setTimeout(30).build();
+    const sim = await rpc.simulateTransaction(tx);
+    const state = StellarSdk.scValToNative(sim.result.retval);
+    const names = ["Created", "Active", "Completed"];
+    $("state").innerHTML =
+      `Status <b>${names[state.status]}</b> · Round <b>${Number(state.round)+1}/${state.members.length}</b>` +
+      ` · Contribution <b>${state.contribution}</b> stroops · Paid <b>${state.paid_count}/${state.members.length}</b>` +
+      `<br>Token <code>${state.token}</code>`;
+    $("orbit").innerHTML = state.members.map((m, i) =>
+      `<span class="member ${i === Number(state.round) && state.status === 1 ? "recipient" : ""}">
+         ${i+1}. ${String(m).slice(0,6)}…${String(m).slice(-4)}${i === Number(state.round) && state.status === 1 ? " 🎁" : ""}
+       </span>`).join("");
+  } catch (e) {
+    $("state").textContent = "Could not read that contract: " + e.message;
+  }
+};
+window.addEventListener("load",()=>$("load").click());
+</script>
+</body>
+</html>
